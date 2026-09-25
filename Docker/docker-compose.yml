@@ -1,0 +1,33 @@
+# APK:plugin:PING — ICMP echo sweep, one container. Holds NET_RAW for one thing:
+# the raw ICMP socket, because this host's ping_group_range forbids the
+# unprivileged kind.
+#     COMPOSE_PROFILES=discovery docker compose -f 'APK:PODS/POD:THICK/plugin/plugin:PING/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see discovery):
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+# The image, the capability floor, the broker variables and the healthcheck are
+# the base service in discovery/Docker/plugin-base.yml; this file says
+# only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+services:
+  ping:
+    extends:
+      file: "../../../discovery/Docker/plugin-base.yml"
+      service: plugin-host
+    container_name: Plugin-PING
+    command: ["apk-ping"]
+    profiles: [discovery]
+    # The binary carries cap_net_raw as a file capability (discovery's
+    # Dockerfile); this grant keeps it in the bounding set. Either half alone
+    # fails, and the agent reports "cannot open an ICMP socket".
+    cap_add: [NET_RAW]
+
+volumes:
+  # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache
