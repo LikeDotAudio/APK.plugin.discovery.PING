@@ -7,8 +7,8 @@ ICMP echo sweep — "hello, are you there?" to every address on the bench, one c
 | **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:discovery` |
 | **Source** | `SRC/` — bin `apk-ping`, bus token `ping`; built by the shared plugin image |
 | **Profile** | `discovery` |
-| **Capability** | `NET_RAW`, for the raw ICMP socket only |
-| **Talks to** | the broker, and every host with one echo request a minute |
+| **Capability** | `NET_RAW`, for the raw ICMP socket and the ARP who-has only |
+| **Talks to** | the broker, and every local address with an echo and an ARP who-has a minute |
 
 ## Why it exists
 
@@ -27,7 +27,23 @@ Once a minute, one ICMP echo to:
   something this host already exchanged frames with is connected by definition.
 
 Container plumbing (`docker0`, `br-*`, `veth*`, …) is never swept. Echoes are
-paced at 100 a second. **No port is opened and no service is asked anything** —
+paced at 100 a second.
+
+**Two hellos, three tries.** Beside each echo, an address on a local subnet
+also gets an ARP *who-has*. An echo is easy to lose and easy to refuse — a
+device on Wi-Fi power save answers about one echo in three, and some hosts
+ignore ICMP outright — but nothing on an Ethernet segment can ignore ARP and
+stay reachable, so an ARP reply proves the box is on the wire *now* (the
+kernel's neighbour table does not: its entries stay "complete" for seconds after
+their owner has gone). Each sweep runs up to three rounds; every round after the
+first asks only a host that was alive last sweep and is still silent — the
+power-save case the retries exist for. An address nobody has ever answered from
+gets one echo and one ARP a sweep, not three of each (on this bench that is 234
+of 252 addresses, and retrying them tripled the sweep's cost to learn nothing).
+The document says which hello was
+answered: `echo`, `arp`, or `echo+arp`.
+
+**No port is opened and no service is asked anything** —
 `*IDN?` stays the VISA hunter's job, and 5025 is never touched for liveness.
 
 For each host that answers — and only those — it looks further without asking
@@ -40,14 +56,15 @@ a sweep.
 
 ```
 APK.audio/System/Protocols/ping/Device/{ip}   ← one JSON document per host
-{ ip, mac, vendor, hostname, interface, subnet, rtt_ms,
+{ ip, mac, vendor, hostname, interface, subnet, rtt_ms, answered,
   status, last_online, online_since, presence_topic }
 ```
 
 **Nothing is kept.** QoS 0 with the retain flag clear, said when it changes and
-restated every 30 s. `rtt_ms` moves every sweep, so it is carried but does not
-count as a change. A host silent for **two sweeps in a row** is dropped: it stops
-being said, and its presence goes inactive — inside the bench's five-minute trust
+restated every 30 s. `rtt_ms` and `answered` move sweep to sweep on a flaky
+link, so they are carried but do not count as a change; `rtt_ms` is `null` for
+a host that answered ARP alone. A host silent for **two sweeps in a row** is
+dropped: it stops being said, and its presence goes inactive — inside the bench's five-minute trust
 window.
 
 Presence is `Discovery/ping/{id}`, keyed on the **MAC** wherever ARP gave one:

@@ -38,6 +38,10 @@ impl IcmpSocket {
         Ok(IcmpSocket { fd })
     }
 
+    pub fn fd(&self) -> libc::c_int {
+        self.fd
+    }
+
     pub fn send_echo(&self, to: Ipv4Addr, id: u16, seq: u16) -> io::Result<()> {
         let packet = echo_request(id, seq);
         let addr = libc::sockaddr_in {

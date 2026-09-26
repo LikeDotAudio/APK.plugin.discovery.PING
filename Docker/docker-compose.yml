@@ -1,9 +1,9 @@
 # APK:plugin:PING — ICMP echo sweep, one container. Holds NET_RAW for one thing:
 # the raw ICMP socket, because this host's ping_group_range forbids the
 # unprivileged kind.
-#     COMPOSE_PROFILES=discovery docker compose -f 'APK:PODS/POD:THICK/plugin/plugin:PING/Docker/docker-compose.yml' up -d --build
+#     COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD:THICK/plugin/plugin:PING/Docker/docker-compose.yml' up -d --build
 # Normally started with the other plugins, by node role (see discovery):
-#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
 # The image, the capability floor, the broker variables and the healthcheck are
 # the base service in discovery/Docker/plugin-base.yml; this file says
 # only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
@@ -22,6 +22,11 @@ services:
     # The binary carries cap_net_raw as a file capability (discovery's
     # Dockerfile); this grant keeps it in the bounding set. Either half alone
     # fails, and the agent reports "cannot open an ICMP socket".
+    # NEEDED TWICE OVER, SO NOT DROPPABLE BY A SYSCTL: the ICMP echo could use
+    # an unprivileged SOCK_DGRAM ICMP socket if net.ipv4.ping_group_range let
+    # uid 1000 in (this bench ships `1 0`, nobody) — but the ARP who-has beside
+    # every echo (arp.rs) is an AF_PACKET frame, and that needs NET_RAW whatever
+    # the sysctl says.
     cap_add: [NET_RAW]
 
 volumes:
