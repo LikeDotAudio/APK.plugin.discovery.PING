@@ -1,7 +1,7 @@
 # APK:plugin:PING — ICMP echo sweep, one container. Holds NET_RAW for one thing:
 # the raw ICMP socket, because this host's ping_group_range forbids the
 # unprivileged kind.
-#     COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD:THICK/plugin/plugin:PING/Docker/docker-compose.yml' up -d --build
+#     COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:PING/Docker/docker-compose.yml' up -d --build
 # Normally started with the other plugins, by node role (see discovery):
 #     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
 # The image, the capability floor, the broker variables and the healthcheck are
