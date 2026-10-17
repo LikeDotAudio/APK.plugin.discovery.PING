@@ -1,11 +1,11 @@
-# PLUGIN:PING — ICMP echo sweep, one container. Holds NET_RAW for one thing:
+# PLUGIN.PING — ICMP echo sweep, one container. Holds NET_RAW for one thing:
 # the raw ICMP socket, because this host's ping_group_range forbids the
 # unprivileged kind.
-#     COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:PING/Docker/docker-compose.yml' up -d --build
+#     COMPOSE_PROFILES=discovery docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.PING/Docker/docker-compose.yml' up -d --build
 # Normally started with the other plugins, by node role (see discovery):
-#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
 # The image, the capability floor, the broker variables and the healthcheck are
-# the base service in discovery/Docker/plugin-base.yml; this file says
+# the base service in DISCOVERY.Engine/Docker/plugin-base.yml; this file says
 # only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
 
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
@@ -14,7 +14,7 @@ name: apk-audio
 services:
   ping:
     extends:
-      file: "../../../discovery/Docker/plugin-base.yml"
+      file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-PING
     command: ["apk-ping"]

@@ -2,16 +2,16 @@
 name = "apkaudio-ping"
 version = "0.1.0"
 edition.workspace = true
-workspace = "../../../discovery/SRC"
+workspace = "../../../DISCOVERY.Engine/SRC"
 
 # ICMP echo only: one "hello?" per address, nothing that opens a port. libc
 # for the raw ICMP socket (this host's ping_group_range forbids the
 # unprivileged kind) and for reverse DNS.
 [dependencies]
 # The container entry point in src/bin/apk-ping.rs.
-apk-plugin-runner = { path = "../../../discovery/SRC/RUNNER" }
-apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
-apkaudio-maclookup = { path = "../../../LIBRARY/lib:MAC_LOOKUP/SRC" }
+apk-plugin-runner = { path = "../../../DISCOVERY.Engine/SRC/RUNNER" }
+apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
+apkaudio-maclookup = { path = "../../../LIBRARY/LIB.MAC_LOOKUP/SRC" }
 if-addrs = "0.15"
 libc = "0.2"
 rumqttc = "0.24"
