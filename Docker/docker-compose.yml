@@ -21,6 +21,12 @@ services:
       file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-PING
+    # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
+    # these with docker inspect, so its purpose and endpoint panes keep no list.
+    labels:
+      audio.apk.purpose: "ICMP echo and ARP sweep of every address on the bench"
+      audio.apk.purpose.what: "apk-ping on host networking with NET_RAW: a raw ICMP socket and an AF_PACKET ARP who-has, publishing which addresses answer."
+      audio.apk.purpose.why: "It is the one container that holds NET_RAW for ICMP and ARP, and the discovery engine takes its sweep candidates from it. Without it an address that answers nothing else is never seen."
     command: ["apk-ping"]
     profiles: [discovery]
     # The binary carries cap_net_raw as a file capability (discovery's
