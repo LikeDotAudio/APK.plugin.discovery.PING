@@ -4,11 +4,14 @@ ICMP echo sweep — "hello, are you there?" to every address on the bench, one c
 
 | | |
 |---|---|
-| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:discovery` |
-| **Source** | `SRC/` — bin `apk-ping`, bus token `ping`; built by the shared plugin image |
+| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, extending `plugin-host` in `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.discovery.PING.git) — crate `apkaudio-ping`, a member of the `DISCOVERY.Engine/SRC` workspace; bin `apk-ping` (`apk_plugin_runner::main!(token = "ping", run = [run_ping_agent])`) |
+| **Container** | `Plugin-PING`, command `apk-ping` |
 | **Profile** | `discovery` |
-| **Capability** | `NET_RAW`, for the raw ICMP socket and the ARP who-has only |
+| **Network** | host |
+| **Capability** | `NET_RAW` — `cap_add` in compose plus the `cap_net_raw+eip` file capability in the Dockerfile — for the raw ICMP socket (`src/icmp.rs`) and the ARP who-has (`src/arp.rs`, AF_PACKET) only |
 | **Talks to** | the broker, and every local address with an echo and an ARP who-has a minute |
+| **Bus token** | `ping` |
 
 ## Why it exists
 
@@ -73,10 +76,13 @@ behind a router, with no MAC to read, is keyed by its address.
 
 ## Where it shows up
 
-* **Discovery Engine status page, Devices tab** — the engine reads these
-  documents back (`ENGINE/src/ping.rs`) and adds a `ping` service to the
-  device's row, or makes a row for a box nothing else has heard of.
-* **Discovered → Other → ping** — the orchestrator's mirror, one row per host.
+* **Discovery Engine** — `DISCOVERY.Engine/SRC/ENGINE/src/ping.rs` reads these
+  documents back and adds a `ping` service to the device's row on the status
+  page's Devices tab, or makes a row for a box nothing else has heard of; and
+  `ENGINE/src/scanner/arp.rs` takes its candidates from them, which is why the
+  engine no longer sends ARP of its own.
+* **WEB.OsApi** — `PODS/POD.THIN/WEB.OsApi/SRC/bus_readings.py` reads them for
+  the web server, which no longer pings anything itself.
 
 ## Why raw
 
@@ -88,6 +94,52 @@ and the agent says so on `APK.audio/System/Protocols/ping/Agent/…`.
 
 `lib.rs::nothing_this_agent_publishes_is_kept` enforces the publishing rule at
 the source: one publish call in the crate, and it is `say`.
+
+## Configuration
+
+`SRC/config.ini`, `[ping]`: `enabled`, and the two presence keys the runner
+reads — `presence_protocols = ping`, `presence_inactive_after_s = 300` (the
+agent says a host gone after two silent sweeps, 120 s; the clock is the
+backstop). Everything else is a constant in `src/lib.rs`: `SWEEP_INTERVAL` 60 s,
+`SEND_GAP` 10 ms, `REPLY_WINDOW` 2 s, `ROUNDS` 3, `RESTATE` 30 s,
+`MISSES_TO_GONE` 2, `MAX_TARGETS` 4096; `WIDEST_PREFIX` /22 in `src/sweep.rs`.
+The broker is `MQTT_HOST` / `MQTT_PORT` from the runner, which also publishes
+the retained config at `APK.audio/System/Protocols/ping/config` and runs the
+self test (`src/self_test.rs`).
+
+## Build, run, test
+
+```sh
+# from PODS/POD.THICK/DISCOVERY.Engine/SRC
+cargo test -p apkaudio-ping            # 17 tests (2026-10-30)
+
+COMPOSE_PROFILES=discovery docker compose -f PODS/POD.THICK/PLUGINS/PLUGIN.PING/Docker/docker-compose.yml up -d --build
+```
+
+`apk-ping` takes no arguments, and run outside the image it has no
+`cap_net_raw` — it reports `unavailable` on `Agent/state` and sweeps nothing.
+
+## Philosophy
+
+- **Ask, don't wait to be told.** Every other hunter hears announcements; this
+  one asks the silent boxes (`src/lib.rs` header).
+- **Ask as little as possible.** One echo and one ARP who-has; no port opened,
+  no service queried, `*IDN?` left to VISA (`src/lib.rs`, `src/icmp.rs`).
+  Retries go only to a host that was alive last sweep (`ROUNDS`).
+- **ARP is the proof of presence on a segment**, because nothing on Ethernet can
+  ignore it and stay reachable; the kernel's neighbour table is not proof
+  (`src/arp.rs`, `answered`).
+- **Unreachable is dead; nothing is kept.** QoS 0, retain clear, restated
+  every 30 s; two silent sweeps and a host is gone — inside the five-minute
+  trust window (`say`, `MISSES_TO_GONE`, `nothing_this_agent_publishes_is_kept`).
+- **Identity is the MAC, never the IP.** Presence keys on the MAC wherever ARP
+  gave one (`src/lib.rs`, `Sighting`).
+- **Quiet is not change.** `rtt_ms` and `answered` are carried but do not count
+  as a change (`src/lib.rs`, the body is compared without them).
+- **Never touch our own plumbing.** `docker*`, `br-*`, `veth*`, `virbr*`,
+  `cni*`, `flannel*`, `vxlan*`, `kube*` are never swept (`sweep::is_plumbing`).
+- **Least privilege, named.** One capability, for two stated reasons (compose,
+  Dockerfile); a missing one is a published state, not a crash.
 
 ---
 
