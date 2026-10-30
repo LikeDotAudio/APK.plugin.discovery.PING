@@ -99,12 +99,14 @@ the source: one publish call in the crate, and it is `say`.
 
 ## Configuration
 
-`SRC/config.ini`, `[ping]`: `enabled`, and the two presence keys the runner
+`SRC/config.ini`, `[ping]`: `enabled`, the two presence keys the runner
 reads — `presence_protocols = ping`, `presence_inactive_after_s = 300` (the
 agent says a host gone after two silent sweeps, 120 s; the clock is the
-backstop). Everything else is a constant in `src/lib.rs`: `SWEEP_INTERVAL` 60 s,
-`SEND_GAP` 10 ms, `REPLY_WINDOW` 2 s, `ROUNDS` 3, `RESTATE` 30 s,
-`MISSES_TO_GONE` 2, `MAX_TARGETS` 4096; `WIDEST_PREFIX` /22 in `src/sweep.rs`.
+backstop) — and the sweep tunables, read by `Settings::from_ini` in
+`src/lib.rs`: `sweep_interval_s` 60, `send_gap_ms` 10, `reply_window_ms` 2000,
+`rounds` 3, `restate_s` 30, `misses_to_gone` 2, `max_targets` 4096,
+`widest_prefix` 22. `APK_PLUGIN_CONFIG` names an override file; a key it
+leaves out or writes wrong is named and the compiled-in value used.
 The broker is `MQTT_HOST` / `MQTT_PORT` from the runner, which also publishes
 the retained config at `APK.audio/System/Protocols/ping/config` and runs the
 self test (`src/self_test.rs`).
@@ -127,13 +129,13 @@ COMPOSE_PROFILES=discovery docker compose -f PODS/POD.THICK/PLUGINS/PLUGIN.PING/
   one asks the silent boxes (`src/lib.rs` header).
 - **Ask as little as possible.** One echo and one ARP who-has; no port opened,
   no service queried, `*IDN?` left to VISA (`src/lib.rs`, `src/icmp.rs`).
-  Retries go only to a host that was alive last sweep (`ROUNDS`).
+  Retries go only to a host that was alive last sweep (`rounds`).
 - **ARP is the proof of presence on a segment**, because nothing on Ethernet can
   ignore it and stay reachable; the kernel's neighbour table is not proof
   (`src/arp.rs`, `answered`).
 - **Unreachable is dead; nothing is kept.** QoS 0, retain clear, restated
   every 30 s; two silent sweeps and a host is gone — inside the five-minute
-  trust window (`say`, `MISSES_TO_GONE`, `nothing_this_agent_publishes_is_kept`).
+  trust window (`say`, `misses_to_gone`, `nothing_this_agent_publishes_is_kept`).
 - **Identity is the MAC, never the IP.** Presence keys on the MAC wherever ARP
   gave one (`src/lib.rs`, `Sighting`).
 - **Quiet is not change.** `rtt_ms` and `answered` are carried but do not count

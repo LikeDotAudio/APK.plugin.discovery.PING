@@ -28,7 +28,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/ping/#' -v
 
 1. Open the raw ICMP socket; on failure restate `Agent/state = unavailable` forever. Open the ARP
    socket; without it, echo only.
-2. Every 60 s (`SWEEP_INTERVAL`): `plan` the targets — every address of each non-plumbing subnet
+2. Every 60 s (`sweep_interval_s`; all sweep tunables are `[ping]` keys in `config.ini`, read by `Settings`): `plan` the targets — every address of each non-plumbing subnet
    (wider than /22 narrowed to the host's /24) plus every complete ARP neighbour, capped at 4096.
 3. `ask`: up to three rounds, 10 ms apart per send, 2 s listen per round; rounds 2–3 only ask hosts
    alive last sweep and still silent.

@@ -6,7 +6,7 @@
 //!
 //! * **The subnets this host sits on.** Every address in each, so a box that
 //!   announces nothing — a GPIB gateway, a switch, a laptop — is found anyway.
-//!   A subnet wider than a /22 is narrowed to the /24 around this host's own
+//!   A subnet wider than `widest_prefix` (config.ini, /22 today) is narrowed to the /24 around this host's own
 //!   address: sweeping a /16 is 65,000 hellos to find the handful of things
 //!   on the bench, and that is no longer gentle.
 //! * **Every complete entry in the ARP table.** Something this host has
@@ -18,9 +18,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
-
-/// Widest subnet swept whole. Anything wider is narrowed to the host's /24.
-pub const WIDEST_PREFIX: u32 = 22;
 
 /// One address to ask, and where it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +39,9 @@ pub fn is_plumbing(name: &str) -> bool {
             .any(|p| name.starts_with(p))
 }
 
-/// Every address to ask, deduplicated, own addresses excluded, ordered.
-pub fn plan(interfaces: &[InterfaceAddr], arp: &[ArpEntry]) -> Vec<Target> {
+/// Every address to ask, deduplicated, own addresses excluded, ordered. A
+/// subnet wider than `widest_prefix` is narrowed to the host's /24.
+pub fn plan(interfaces: &[InterfaceAddr], arp: &[ArpEntry], widest_prefix: u32) -> Vec<Target> {
     let own: Vec<Ipv4Addr> = interfaces.iter().map(|(_, ip, _)| *ip).collect();
     let mut out: BTreeMap<Ipv4Addr, Target> = BTreeMap::new();
 
@@ -52,7 +50,7 @@ pub fn plan(interfaces: &[InterfaceAddr], arp: &[ArpEntry]) -> Vec<Target> {
             continue;
         }
         let mut prefix = u32::from(*mask).count_ones();
-        if prefix < WIDEST_PREFIX {
+        if prefix < widest_prefix {
             prefix = 24;
         }
         if prefix >= 31 {
@@ -142,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_24_is_swept_whole_without_this_host_or_the_edges() {
-        let t = plan(&[iface("enp12s0", [44, 44, 44, 10], [255, 255, 255, 0])], &[]);
+        let t = plan(&[iface("enp12s0", [44, 44, 44, 10], [255, 255, 255, 0])], &[], 22);
         assert_eq!(t.len(), 253);
         assert!(!t.iter().any(|t| t.ip == Ipv4Addr::new(44, 44, 44, 10)));
         assert_eq!(t[0].ip, Ipv4Addr::new(44, 44, 44, 1));
@@ -151,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_wide_subnet_is_narrowed_to_the_hosts_24() {
-        let t = plan(&[iface("wlp13s0", [169, 254, 7, 9], [255, 255, 0, 0])], &[]);
+        let t = plan(&[iface("wlp13s0", [169, 254, 7, 9], [255, 255, 0, 0])], &[], 22);
         assert_eq!(t.len(), 253);
         assert!(t.iter().all(|t| t.subnet == "169.254.7.0/24"));
     }
@@ -161,6 +159,7 @@ mod tests {
         let t = plan(
             &[iface("docker0", [172, 17, 0, 1], [255, 255, 0, 0]), iface("veth12ab", [10, 0, 0, 1], [255, 255, 255, 0])],
             &[],
+            22,
         );
         assert!(t.is_empty());
     }
@@ -175,7 +174,7 @@ mod tests {
         );
         assert_eq!(arp.len(), 2, "the incomplete entry is dropped");
         assert_eq!(arp[0].mac, "00:0A:92:01:56:A3");
-        let t = plan(&[], &arp);
+        let t = plan(&[], &arp, 22);
         assert_eq!(t, vec![Target { ip: Ipv4Addr::new(10, 9, 8, 7), interface: "enp12s0".into(), subnet: "arp".into() }]);
     }
 }

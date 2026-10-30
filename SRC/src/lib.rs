@@ -9,9 +9,9 @@
 //!
 //! # What it does, and all it does
 //!
-//! Once a sweep ([`SWEEP_INTERVAL`]), one ICMP echo to each address on the
+//! Once a sweep ([`Settings::sweep_interval`]), one ICMP echo to each address on the
 //! subnets this host sits on and to every neighbour already in the ARP table
-//! ([`sweep`]), paced at [`SEND_GAP`]. What answers is connected. For each
+//! ([`sweep`]), paced at [`Settings::send_gap`]. What answers is connected. For each
 //! host that answers, and only for those, it looks the host up further —
 //! still without asking the host anything: the MAC from the ARP table (the
 //! echo itself put it there), the manufacturer behind that MAC, and the name
@@ -27,8 +27,8 @@
 //! ```
 //!
 //! NOT KEPT: QoS 0, retain clear, said when it changes and restated every
-//! [`RESTATE`]. `rtt_ms` moves on every sweep, so it is carried but does not
-//! count as a change. A host that misses [`MISSES_TO_GONE`] sweeps in a row is
+//! [`Settings::restate`]. `rtt_ms` moves on every sweep, so it is carried but does not
+//! count as a change. A host that misses [`Settings::misses_to_gone`] sweeps in a row is
 //! dropped: it stops being said, and its presence goes inactive.
 //!
 //! Presence is `Discovery/ping/{id}`, keyed on the MAC wherever the ARP table
@@ -48,37 +48,101 @@ use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Time between sweeps. Two missed sweeps is two minutes, inside the bench's
-/// five-minute trust window.
-pub const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+/// This crate's `config.ini`, compiled in. `APK_PLUGIN_CONFIG` overrides it
+/// with a file, exactly as the runner does for the published config.
+pub const CONFIG_INI: &str = include_str!("../config.ini");
 
-/// Pause between echoes: at most 100 a second, so a /24 takes under three
-/// seconds and never looks like a flood.
-pub const SEND_GAP: Duration = Duration::from_millis(10);
+/// The sweep's tunables — every one a key under `[ping]` in `config.ini`, read
+/// here and nowhere else. The compiled-in file declares all of them (a test
+/// holds that), so it is also the default: an override file that leaves a key
+/// out or writes it wrong gets the compiled-in value for that key, said once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// `sweep_interval_s` — time between sweeps. Two missed sweeps must stay
+    /// inside the bench's five-minute trust window.
+    pub sweep_interval: Duration,
+    /// `send_gap_ms` — pause between echoes, so a /24 never looks like a flood.
+    pub send_gap: Duration,
+    /// `reply_window_ms` — how long to keep listening after the last echo of a round.
+    pub reply_window: Duration,
+    /// `rounds` — rounds per sweep. The first asks everything; each later one
+    /// asks again only a host that was ALIVE LAST SWEEP and has not answered
+    /// yet. A device on Wi-Fi power save answers about one echo in three, and
+    /// one echo a sweep lost that coin toss most minutes — that is the case the
+    /// retries are for.
+    ///
+    /// AN ADDRESS NOBODY HAS EVER ANSWERED FROM GETS ONE ECHO AND ONE ARP A
+    /// SWEEP, not one per round. On this bench 234 of 252 addresses are empty,
+    /// so retrying them tripled the packets, the syscalls and the listening,
+    /// every minute, to learn nothing (PLAN-3319.01). A new box is still found
+    /// on its first sweep by the ARP who-has, which nothing on the segment can
+    /// ignore and stay reachable.
+    pub rounds: usize,
+    /// `restate_s` — how often every live host's document is said again.
+    pub restate: Duration,
+    /// `misses_to_gone` — consecutive silent sweeps before a host is dropped.
+    pub misses_to_gone: u32,
+    /// `max_targets` — hard ceiling on addresses per sweep, whatever the
+    /// interfaces say. `rounds × max_targets` must fit the 16-bit echo sequence.
+    pub max_targets: usize,
+    /// `widest_prefix` — widest subnet swept whole; anything wider is narrowed
+    /// to the host's own /24.
+    pub widest_prefix: u32,
+}
 
-/// How long to keep listening after the last echo of a round went out.
-pub const REPLY_WINDOW: Duration = Duration::from_secs(2);
+impl Settings {
+    /// `[ping]` out of `text`, every key required: the names of the keys
+    /// missing or unreadable, otherwise.
+    pub fn from_ini(text: &str) -> Result<Self, String> {
+        let config = apk_plugin_runner::ini_to_json(text);
+        let section = config
+            .as_object()
+            .and_then(|s| s.iter().find(|(name, _)| name.eq_ignore_ascii_case(self_test::MODULE)))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        let mut bad = Vec::new();
+        let mut num = |k: &str, min: f64, max: f64| -> f64 {
+            match section.get(k).and_then(|v| v.as_str()).and_then(|v| v.trim().parse::<f64>().ok()) {
+                Some(n) if n.is_finite() && n >= min && n <= max => n,
+                _ => {
+                    bad.push(format!("{k} (a number {min}..={max})"));
+                    min
+                }
+            }
+        };
+        let settings = Settings {
+            sweep_interval: Duration::from_secs_f64(num("sweep_interval_s", 1.0, 3600.0)),
+            send_gap: Duration::from_secs_f64(num("send_gap_ms", 0.0, 1000.0) / 1000.0),
+            reply_window: Duration::from_secs_f64(num("reply_window_ms", 0.0, 60_000.0) / 1000.0),
+            rounds: num("rounds", 1.0, 16.0) as usize,
+            restate: Duration::from_secs_f64(num("restate_s", 1.0, 3600.0)),
+            misses_to_gone: num("misses_to_gone", 1.0, 100.0) as u32,
+            max_targets: num("max_targets", 1.0, 65_536.0) as usize,
+            widest_prefix: num("widest_prefix", 8.0, 30.0) as u32,
+        };
+        if bad.is_empty() && settings.rounds * settings.max_targets > 65_536 {
+            bad.push("rounds × max_targets (at most 65536, the echo sequence space)".into());
+        }
+        if bad.is_empty() {
+            Ok(settings)
+        } else {
+            Err(format!("[{}] {}", self_test::MODULE, bad.join(", ")))
+        }
+    }
 
-/// Rounds per sweep. The first asks everything; each later one asks again
-/// only a host that was ALIVE LAST SWEEP and has not answered yet. A device on
-/// Wi-Fi power save answers about one echo in three, and one echo a sweep lost
-/// that coin toss most minutes — that is the case the retries are for.
-///
-/// AN ADDRESS NOBODY HAS EVER ANSWERED FROM GETS ONE ECHO AND ONE ARP A SWEEP,
-/// not three of each. On this bench 234 of 252 addresses are empty, so retrying
-/// them tripled the packets, the syscalls and the listening, every minute, to
-/// learn nothing (PLAN-3319.01). A new box is still found on its first sweep by
-/// the ARP who-has, which nothing on the segment can ignore and stay reachable.
-pub const ROUNDS: usize = 3;
-
-/// How often every live host's document is said again.
-pub const RESTATE: Duration = Duration::from_secs(30);
-
-/// Consecutive silent sweeps before a host is dropped.
-pub const MISSES_TO_GONE: u32 = 2;
-
-/// Hard ceiling on addresses per sweep, whatever the interfaces say.
-pub const MAX_TARGETS: usize = 4096;
+    /// The file `APK_PLUGIN_CONFIG` names, else the compiled-in config. An
+    /// override that does not read is said and the compiled-in one used.
+    pub fn load() -> Self {
+        let compiled = || Self::from_ini(CONFIG_INI).expect("compiled-in config.ini declares every [ping] tunable");
+        match std::env::var("APK_PLUGIN_CONFIG").ok().map(|p| (std::fs::read_to_string(&p), p)) {
+            Some((Ok(text), path)) => Self::from_ini(&text).unwrap_or_else(|why| {
+                eprintln!("⚠️  [PING] {path}: {why} — using the compiled-in sweep settings");
+                compiled()
+            }),
+            _ => compiled(),
+        }
+    }
+}
 
 /// What one address said this sweep.
 #[derive(Debug, Default, Clone)]
@@ -138,6 +202,7 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
     if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
         options.set_credentials(username, password);
     }
+    let settings = Settings::load();
     let (mqtt_client, mut connection) = rumqttc::Client::new(options, 64);
     std::thread::spawn(move || {
         apkaudio_contracts::broker_backoff::drain(
@@ -157,7 +222,7 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
             // Unkept, so the reason is restated for as long as it holds.
             loop {
                 restate_state(&mqtt_client, &state);
-                std::thread::sleep(RESTATE);
+                std::thread::sleep(settings.restate);
             }
         }
     };
@@ -179,26 +244,26 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut last_restate = Instant::now();
 
     loop {
-        if last_sweep.is_none_or(|t| t.elapsed() >= SWEEP_INTERVAL) {
+        if last_sweep.is_none_or(|t| t.elapsed() >= settings.sweep_interval) {
             last_sweep = Some(Instant::now());
             let arp = sweep::read_arp();
             let interfaces = sweep::interfaces();
-            let mut targets = sweep::plan(&interfaces, &arp);
-            targets.truncate(MAX_TARGETS);
+            let mut targets = sweep::plan(&interfaces, &arp, settings.widest_prefix);
+            targets.truncate(settings.max_targets);
             let links: HashMap<String, arp::Link> = interfaces
                 .iter()
                 .filter(|(name, ip, _)| !sweep::is_plumbing(name) && !ip.is_loopback())
                 .filter_map(|(name, ip, _)| arp::Link::of(name, *ip).map(|l| (name.clone(), l)))
                 .collect();
             let known: std::collections::HashSet<Ipv4Addr> = hosts.keys().copied().collect();
-            let replies = ask(&socket, arp_socket.as_ref(), &links, id, &targets, &known);
+            let replies = ask(&settings, &socket, arp_socket.as_ref(), &links, id, &targets, &known);
             println!("🏓 [PING] {} of {} address(es) answered", replies.len(), targets.len());
             // Read AFTER the echoes: answering filled the neighbour table.
             let macs = sweep::macs(&sweep::read_arp());
-            settle(&mqtt_client, &mut hosts, &targets, &replies, &macs, &vendors, &names);
+            settle(&mqtt_client, &mut hosts, &targets, &replies, &macs, &vendors, &names, settings.misses_to_gone);
             restate_state(&mqtt_client, &state);
         }
-        if last_restate.elapsed() >= RESTATE {
+        if last_restate.elapsed() >= settings.restate {
             last_restate = Instant::now();
             for (ip, host) in &hosts {
                 say(&mqtt_client, device_topic(*ip), host.document.clone());
@@ -209,12 +274,13 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
     }
 }
 
-/// Ask every target, in up to [`ROUNDS`] rounds; returns who answered.
+/// Ask every target, in up to [`Settings::rounds`] rounds; returns who answered.
 ///
 /// Each round sends one echo — and, for an address on a local subnet not yet
 /// heard on ARP, one ARP who-has — to everything still silent, paced at
-/// [`SEND_GAP`], then listens for [`REPLY_WINDOW`].
+/// [`Settings::send_gap`], then listens for [`Settings::reply_window`].
 fn ask(
+    settings: &Settings,
     icmp: &icmp::IcmpSocket,
     arp: Option<&arp::ArpSocket>,
     links: &HashMap<String, arp::Link>,
@@ -226,7 +292,7 @@ fn ask(
     let mut heard: HashMap<Ipv4Addr, Heard> = HashMap::new();
     let asked: std::collections::HashSet<Ipv4Addr> = targets.iter().map(|t| t.ip).collect();
 
-    for round in 0..ROUNDS {
+    for round in 0..settings.rounds {
         let pending = pending_for_round(targets, &heard, known, round);
         if pending.is_empty() {
             break;
@@ -234,7 +300,7 @@ fn ask(
         for (i, target) in pending.iter().enumerate() {
             // Unique per round, so a late reply to round 1 is not credited to
             // whatever round 2 sent under the same number.
-            let seq = (round * MAX_TARGETS + i) as u16;
+            let seq = (round * settings.max_targets + i) as u16;
             if icmp.send_echo(target.ip, id, seq).is_ok() {
                 sent.insert(seq, (target.ip, Instant::now()));
             }
@@ -242,15 +308,15 @@ fn ask(
             if let (Some(arp), Some(link), true) = (arp, links.get(&target.interface), wants_arp) {
                 let _ = arp.ask(link, target.ip);
             }
-            listen(icmp, arp, id, SEND_GAP, &sent, &asked, &mut heard);
+            listen(icmp, arp, id, settings.send_gap, &sent, &asked, &mut heard);
         }
-        listen(icmp, arp, id, REPLY_WINDOW, &sent, &asked, &mut heard);
+        listen(icmp, arp, id, settings.reply_window, &sent, &asked, &mut heard);
     }
     heard
 }
 
 /// Who round `round` asks: everything not yet echo-answered on the first,
-/// and after that only what is ALSO in `known` (alive last sweep). See [`ROUNDS`].
+/// and after that only what is ALSO in `known` (alive last sweep). See [`Settings::rounds`].
 fn pending_for_round<'t>(
     targets: &'t [sweep::Target],
     heard: &HashMap<Ipv4Addr, Heard>,
@@ -317,6 +383,7 @@ fn settle(
     macs: &HashMap<Ipv4Addr, String>,
     vendors: &apkaudio_maclookup::MacVendors,
     names: &Resolver,
+    misses_to_gone: u32,
 ) {
     let now = unix_now();
     for target in targets {
@@ -381,13 +448,13 @@ fn settle(
         );
     }
 
-    // Silence. A host is dropped only after MISSES_TO_GONE sweeps in a row: one
+    // Silence. A host is dropped only after `misses_to_gone` sweeps in a row: one
     // lost echo on a busy switch is not a departure.
     let mut gone = Vec::new();
     for (ip, host) in hosts.iter_mut() {
         if !replies.contains_key(ip) {
             host.misses += 1;
-            if host.misses >= MISSES_TO_GONE {
+            if host.misses >= misses_to_gone {
                 gone.push(*ip);
             }
         }
@@ -395,7 +462,7 @@ fn settle(
     for ip in gone {
         if let Some(host) = hosts.remove(&ip) {
             println!(
-                "   ⌛ [PING] {ip} silent for {MISSES_TO_GONE} sweeps — dropped (was on {} {}, {:?} ms)",
+                "   ⌛ [PING] {ip} silent for {misses_to_gone} sweeps — dropped (was on {} {}, {:?} ms)",
                 host.interface, host.subnet, host.rtt_ms
             );
             apk_plugin_runner::presence::gone(&host.device_id);
@@ -506,6 +573,26 @@ fn reverse_lookup(ip: Ipv4Addr) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_compiled_in_config_declares_every_tunable_at_its_documented_value() {
+        let s = Settings::from_ini(CONFIG_INI).expect("config.ini declares every [ping] tunable");
+        assert_eq!(s.sweep_interval, Duration::from_secs(60));
+        assert_eq!(s.send_gap, Duration::from_millis(10));
+        assert_eq!(s.reply_window, Duration::from_secs(2));
+        assert_eq!((s.rounds, s.misses_to_gone, s.max_targets, s.widest_prefix), (3, 2, 4096, 22));
+        assert_eq!(s.restate, Duration::from_secs(30));
+        // two silent sweeps stay inside the five-minute trust window
+        assert!(s.sweep_interval * s.misses_to_gone < Duration::from_secs(300));
+    }
+
+    #[test]
+    fn a_missing_or_wrong_tunable_is_named_not_guessed() {
+        let why = Settings::from_ini("[ping]\nsweep_interval_s = soon\n").unwrap_err();
+        assert!(why.contains("sweep_interval_s") && why.contains("rounds") && why.contains("widest_prefix"), "{why}");
+        let wide = CONFIG_INI.replace("max_targets = 4096", "max_targets = 65536");
+        assert!(Settings::from_ini(&wide).unwrap_err().contains("echo sequence"));
+    }
+
     use super::*;
 
     /// Retries are for hosts that were alive last sweep; an address nobody ever
