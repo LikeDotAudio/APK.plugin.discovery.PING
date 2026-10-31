@@ -48,6 +48,8 @@ use apkaudio_contracts::device_publish::Sighting;
 use apkaudio_contracts::device_record::DeviceRecordStatus;
 use apkaudio_contracts::presence;
 use apkaudio_contracts::topics::{self, sanitize_segment};
+use apk_plugin_runner::session::Session;
+use apk_plugin_runner::unkept::{publications_of, restate, say};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
@@ -186,11 +188,6 @@ struct Host {
     stable: String,
 }
 
-/// Every publish this agent makes: at most once, never retained, never stored.
-fn say(mqtt_client: &rumqttc::Client, topic: impl Into<String>, payload: impl Into<Vec<u8>>) {
-    let _ = mqtt_client.publish(topic.into(), rumqttc::QoS::AtMostOnce, false, payload.into());
-}
-
 /// One host's bus row, keyed by its device id — the contract's identity, never
 /// the bare address (RP-12) — and built by the contract (RP-07).
 fn device_topic(sighting: &Sighting) -> Result<String, topics::TopicError> {
@@ -206,31 +203,20 @@ fn unix_now() -> u64 {
 
 /// Blocking agent loop — run on a dedicated thread.
 pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
-    let mut options = rumqttc::MqttOptions::new("apkaudio-ping", mqtt_host, mqtt_port);
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(username, password);
-    }
     let settings = Settings::load();
-    let (mqtt_client, mut connection) = rumqttc::Client::new(options, 64);
-    std::thread::spawn(move || {
-        apkaudio_contracts::broker_backoff::drain(
-            "ping",
-            connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |_| {},
-        );
-    });
+    // The runner's one session constructor: credentials, keep-alive, a client
+    // id unique per node and process, and the paced broker backoff.
+    let mqtt_client = Session::new("ping", "sweep").to(mqtt_host, mqtt_port).capacity(64).spawn_drained();
 
     let socket = match icmp::IcmpSocket::open() {
         Ok(s) => s,
         Err(e) => {
             let why = format!("cannot open an ICMP socket ({e}) — needs CAP_NET_RAW");
             eprintln!("🛑 [PING] {why}");
-            let state = state_of(AgentReport::unavailable("ping", &why));
+            let state = publications_of("PING", AgentReport::unavailable("ping", &why));
             // Unkept, so the reason is restated for as long as it holds.
             loop {
-                restate_state(&mqtt_client, &state);
+                restate(&mqtt_client, &state);
                 std::thread::sleep(settings.restate);
             }
         }
@@ -244,7 +230,7 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
             None
         }
     };
-    let state = state_of(AgentReport::listening("ping", "ICMP echo + ARP sweep"));
+    let state = publications_of("PING", AgentReport::listening("ping", "ICMP echo + ARP sweep"));
     let vendors = apkaudio_maclookup::MacVendors::start();
     let names = Resolver::start();
     let id = (std::process::id() & 0xFFFF) as u16;
@@ -274,14 +260,14 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
             // Read AFTER the echoes: answering filled the neighbour table.
             let macs = sweep::macs(&sweep::read_arp());
             settle(&mqtt_client, &mut hosts, &targets, &replies, &macs, &vendors, &names, settings.misses_to_gone);
-            restate_state(&mqtt_client, &state);
+            restate(&mqtt_client, &state);
         }
         if last_restate.elapsed() >= settings.restate {
             last_restate = Instant::now();
             for host in hosts.values() {
                 say(&mqtt_client, host.topic.clone(), host.document.clone());
             }
-            restate_state(&mqtt_client, &state);
+            restate(&mqtt_client, &state);
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -437,22 +423,15 @@ fn settle(
         // identity beside it, so the row and `Discovery/ping/{id}` join.
         apk_plugin_runner::presence::seen(&sighting, Some(&topic));
 
-        let mut body = serde_json::json!({
-            "ip": target.ip.to_string(),
-            "mac": mac,
-            "vendor": vendor,
-            "hostname": hostname,
-            "interface": target.interface,
-            "subnet": target.subnet,
-            "rtt_ms": heard.rtt_ms.map(|ms| (ms * 100.0).round() / 100.0),
-            // `echo`, `arp` or both — `arp` alone is a box on the wire that
-            // drops or ignores ping.
-            "answered": heard.answered(),
-            "status": "reachable",
-            "last_online": presence::ONLINE_NOW,
-            "online_since": online_since,
-            "presence_topic": sighting.topic().ok(),
-        });
+        let mut body = device_document(
+            target,
+            mac.as_deref(),
+            vendor.as_deref(),
+            hostname.as_deref(),
+            heard,
+            online_since,
+            sighting.topic().ok(),
+        );
         let document = body.to_string();
         if let Some(map) = body.as_object_mut() {
             map.remove("rtt_ms");
@@ -503,6 +482,46 @@ fn settle(
     }
 }
 
+/// The `Device/{id}` document's shape version. Bumped when a key is renamed,
+/// removed or changes meaning; adding a key does not bump it. The shape itself
+/// is pinned by `vectors/device_document.json`, which DISCOVERY.Engine's
+/// `ping.rs` (the one consumer, reading sweep candidates) runs as well.
+pub const DEVICE_DOCUMENT_SCHEMA: u32 = 1;
+
+/// One answering host's bus document — pure, so the contract test builds the
+/// exact thing the agent says.
+///
+/// A LOCATION VIEW, NOT AN IDENTITY: the row is keyed by the device id (the
+/// MAC wherever ARP gave one), and `ip` is only where the box answered this
+/// sweep. Identity lives in the linked presence document (`presence_topic`).
+fn device_document(
+    target: &sweep::Target,
+    mac: Option<&str>,
+    vendor: Option<&str>,
+    hostname: Option<&str>,
+    heard: &Heard,
+    online_since: u64,
+    presence_topic: Option<String>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": DEVICE_DOCUMENT_SCHEMA,
+        "ip": target.ip.to_string(),
+        "mac": mac,
+        "vendor": vendor,
+        "hostname": hostname,
+        "interface": target.interface,
+        "subnet": target.subnet,
+        "rtt_ms": heard.rtt_ms.map(|ms| (ms * 100.0).round() / 100.0),
+        // `echo`, `arp` or both — `arp` alone is a box on the wire that
+        // drops or ignores ping.
+        "answered": heard.answered(),
+        "status": "reachable",
+        "last_online": presence::ONLINE_NOW,
+        "online_since": online_since,
+        "presence_topic": presence_topic,
+    })
+}
+
 /// One answering host, as a presence sighting. Identity is the MAC when the
 /// ARP table has one; a host reached through a router has none, and only
 /// then does the address stand in.
@@ -512,22 +531,6 @@ fn sighting_for(ip: Ipv4Addr, mac: Option<&str>, vendor: Option<&str>, hostname:
         .made_by(vendor.unwrap_or("-"), hostname.unwrap_or("-"))
         .notes(&format!("answers ICMP echo at {ip}"))
         .status(DeviceRecordStatus::Discovered)
-}
-
-fn state_of(account: Result<AgentReport, apkaudio_contracts::topics::TopicError>) -> Vec<(String, Vec<u8>)> {
-    match account.and_then(|a| a.publications()) {
-        Ok(entries) => entries.into_iter().map(|(t, p, _retain)| (t, p)).collect(),
-        Err(e) => {
-            eprintln!("⚠️  [PING] agent state not published: {e}");
-            Vec::new()
-        }
-    }
-}
-
-fn restate_state(mqtt_client: &rumqttc::Client, entries: &[(String, Vec<u8>)]) {
-    for (topic, payload) in entries {
-        say(mqtt_client, topic.clone(), payload.clone());
-    }
 }
 
 /// Reverse DNS off the sweep's thread. A lookup with no PTR record can take
@@ -648,14 +651,53 @@ mod tests {
         assert_eq!(ips(pending_for_round(&targets, &heard, &known, 2)), vec![2]);
     }
 
-    /// The unkept policy, enforced rather than documented: one publish call in
-    /// the crate, and it is `say`, at QoS 0 with retain clear.
+    /// The unkept policy, enforced rather than documented: this crate never
+    /// calls `publish` itself; every statement goes through the runner's
+    /// `unkept::say` / `restate` (QoS 0, retain clear).
     #[test]
     fn nothing_this_agent_publishes_is_kept() {
-        let source = include_str!("lib.rs");
         let call = format!(".{}(", "publish");
-        assert_eq!(source.matches(&call).count(), 1, "every publish must go through say()");
-        assert!(source.contains(&format!("QoS::At{}Once, false", "Most")));
+        for (name, source) in [("lib.rs", include_str!("lib.rs")), ("sweep.rs", include_str!("sweep.rs")), ("arp.rs", include_str!("arp.rs")), ("icmp.rs", include_str!("icmp.rs"))] {
+            assert_eq!(source.matches(&call).count(), 0, "{name}: publish only through unkept::say");
+        }
+        assert!(include_str!("lib.rs").contains("unkept::{publications_of, restate, say}"));
+    }
+
+    /// THE `Device/{id}` CONTRACT, from the vector DISCOVERY.Engine reads too:
+    /// every key the vector requires is present with the declared JSON type,
+    /// nothing outside `required ∪ optional` is said, and the example the
+    /// engine parses is one this builder could have produced.
+    #[test]
+    fn the_device_document_meets_the_shared_vector() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!("../vectors/device_document.json")).unwrap();
+        assert_eq!(vector["schema_version"], DEVICE_DOCUMENT_SCHEMA, "bump the vector with the schema");
+        let target = sweep::Target { ip: Ipv4Addr::new(44, 44, 44, 222), interface: "eth0".into(), subnet: "44.44.44.0/24".into() };
+        let heard = Heard { rtt_ms: Some(0.414), arp_mac: Some("00:30:D3:0A:1B:2C".into()) };
+        let sighting = sighting_for(target.ip, Some("00:30:D3:0A:1B:2C"), None, None);
+        let doc = device_document(&target, Some("00:30:D3:0A:1B:2C"), Some("Agilent"), None, &heard, 1_761_000_000, sighting.topic().ok());
+        let doc = doc.as_object().unwrap();
+        let kind_of = |v: &serde_json::Value| match v {
+            serde_json::Value::Null => "null",
+            serde_json::Value::Bool(_) => "boolean",
+            serde_json::Value::Number(_) => "number",
+            serde_json::Value::String(_) => "string",
+            _ => "other",
+        };
+        let required = vector["required"].as_object().unwrap();
+        let optional = vector["optional"].as_object().unwrap();
+        for (key, kinds) in required {
+            let got = doc.get(key).unwrap_or_else(|| panic!("required key `{key}` missing"));
+            assert!(kinds.as_array().unwrap().iter().any(|k| k == kind_of(got)), "`{key}` is {}", kind_of(got));
+        }
+        for (key, value) in doc {
+            let kinds = required.get(key).or_else(|| optional.get(key)).unwrap_or_else(|| panic!("`{key}` is not in the vector"));
+            assert!(kinds.as_array().unwrap().iter().any(|k| k == kind_of(value)), "`{key}` is {}", kind_of(value));
+        }
+        assert_eq!(doc["ip"], "44.44.44.222");
+        assert_eq!(vector["example"]["ip"], "44.44.44.222");
+        for key in vector["example"].as_object().unwrap().keys() {
+            assert!(required.contains_key(key) || optional.contains_key(key), "example key `{key}` undeclared");
+        }
     }
 
     /// RP-12 / RP-07: the row is keyed by the device id, built by the contract,

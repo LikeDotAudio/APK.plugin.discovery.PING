@@ -12,6 +12,7 @@
 //! Only for addresses on a subnet this host sits on; ARP does not cross a
 //! router. Raw `AF_PACKET`, under the same `CAP_NET_RAW` the echo socket needs.
 
+use apkaudio_maclookup::Mac;
 use std::io;
 use std::net::Ipv4Addr;
 
@@ -32,18 +33,9 @@ impl Link {
     pub fn of(name: &str, ip: Ipv4Addr) -> Option<Link> {
         let base = format!("/sys/class/net/{name}");
         let index = std::fs::read_to_string(format!("{base}/ifindex")).ok()?.trim().parse().ok()?;
-        let mac = parse_mac(std::fs::read_to_string(format!("{base}/address")).ok()?.trim())?;
+        let mac = Mac::parse_any(std::fs::read_to_string(format!("{base}/address")).ok()?.trim())?.octets();
         (mac != [0; 6]).then(|| Link { name: name.to_string(), index, mac, ip })
     }
-}
-
-pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
-    let parts: Vec<u8> = text.split(':').filter_map(|p| u8::from_str_radix(p, 16).ok()).collect();
-    parts.try_into().ok()
-}
-
-pub fn format_mac(mac: &[u8]) -> String {
-    mac.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
 }
 
 /// A raw socket that sees ARP and nothing else.
@@ -127,7 +119,8 @@ pub fn parse_reply(frame: &[u8]) -> Option<(Ipv4Addr, String)> {
         return None;
     }
     let ip = Ipv4Addr::new(arp[14], arp[15], arp[16], arp[17]);
-    Some((ip, format_mac(&arp[8..14])))
+    // LIB.MAC_LOOKUP's `Mac` prints the house form (upper-case, colons).
+    Some((ip, Mac::from_slice(&arp[8..14])?.to_string()))
 }
 
 #[cfg(test)]
@@ -152,8 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn macs_parse_and_print() {
-        assert_eq!(parse_mac("00:30:d3:13:25:43"), Some([0, 0x30, 0xD3, 0x13, 0x25, 0x43]));
-        assert_eq!(format_mac(&[0, 0x30, 0xD3, 0x13, 0x25, 0x43]), "00:30:D3:13:25:43");
+    fn macs_parse_and_print_through_the_shared_mac() {
+        // The sysfs form (lower-case) reads, and the bus form is upper-case.
+        assert_eq!(Mac::parse_any("00:30:d3:13:25:43").map(|m| m.octets()), Some([0, 0x30, 0xD3, 0x13, 0x25, 0x43]));
+        assert_eq!(Mac::from_octets([0, 0x30, 0xD3, 0x13, 0x25, 0x43]).to_string(), "00:30:D3:13:25:43");
     }
 }

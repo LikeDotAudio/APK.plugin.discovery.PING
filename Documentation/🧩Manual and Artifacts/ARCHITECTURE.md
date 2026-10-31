@@ -18,9 +18,9 @@ mosquitto_sub -t 'APK.audio/System/Protocols/ping/#' -v
 | File | Role |
 |---|---|
 | `bin/apk-ping.rs` | `apk_plugin_runner::main!(token = "ping", run = [run_ping_agent])` |
-| `lib.rs` | `run_ping_agent`, `ask` (rounds), `listen`, `settle` (documents, drops), `say`, reverse-DNS `Resolver` |
+| `lib.rs` | `run_ping_agent`, `ask` (rounds), `listen`, `settle` (drops), `device_document` (the pure `Device/{id}` builder), reverse-DNS `Resolver`; the client is the runner's `Session`, publishes go through `unkept` |
 | `icmp.rs` | raw ICMP socket, echo build, checksum, reply parse |
-| `arp.rs` | AF_PACKET ARP who-has and reply parse |
+| `arp.rs` | AF_PACKET ARP who-has and reply parse (MACs through LIB.MAC_LOOKUP's `Mac`) |
 | `sweep.rs` | `/proc/net/arp` read, interface list, `plan` (targets), `is_plumbing` |
 | `self_test.rs` | module `ping` self test |
 
@@ -33,8 +33,9 @@ mosquitto_sub -t 'APK.audio/System/Protocols/ping/#' -v
 3. `ask`: up to three rounds, 10 ms apart per send, 2 s listen per round; rounds 2–3 only ask hosts
    alive last sweep and still silent.
 4. Re-read the ARP table for MACs; `settle` builds one document per answering host
-   (`ip, mac, vendor, hostname, interface, subnet, rtt_ms, answered, status, last_online,
-   online_since, presence_topic`), `say`s the changed ones to
+   with `device_document` (`schema_version, ip, mac, vendor, hostname, interface, subnet, rtt_ms,
+   answered, status, last_online, online_since, presence_topic` — the shape in
+   `SRC/vectors/device_document.json`), `say`s the changed ones to
    `APK.audio/System/Protocols/ping/Device/{id}` (`device_topic`: the sighting's device id, built by
    `topics::protocols`), reports presence (keyed on MAC) with the row linked
    (`presence::seen(&sighting, Some(&topic))`), and drops a host after two silent sweeps (`gone` +

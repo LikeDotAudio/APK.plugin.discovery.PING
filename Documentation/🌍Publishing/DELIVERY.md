@@ -13,7 +13,9 @@ docker build -f PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile --target plugi
 
 ## Tested
 
-By hand: `cargo test -p apkaudio-ping` (17 tests, including `nothing_this_agent_publishes_is_kept`).
+By hand: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-ping` (20 tests, including
+`nothing_this_agent_publishes_is_kept` and `the_device_document_meets_the_shared_vector`). CI:
+`.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.5` on push and PR.
 The runner answers `outgoing/selftest_run` for module `ping`. Outside the image the binary has no
 `cap_net_raw` and reports `unavailable`.
 
@@ -26,5 +28,18 @@ Documents land on the broker; no live URL of its own.
 
 ## Not automated
 
-* No CI builds or tests it.
+* Standalone CI and builds need the next SDK tag (runner `session`/`unkept`, `plugin-volumes.yml`) and the `maclookup-v0.2.0` tag (`Mac`); in the monorepo the engine `[patch]` resolves both. Publishing tags is the owner's.
 * No registry: the image is built on each node.
+
+## Delivered from the 2026-10-30 audit
+
+PLUGIN.PING is one agent in the shared plugin image (`apk-plugins:local`, DISCOVERY.Engine workspace member) and runs as `Plugin-PING`.
+
+- **`Device/{id}` contract test shared with DISCOVERY.Engine** — the document is built by one pure `device_document()` (`SRC/src/lib.rs`) and pinned by `SRC/vectors/device_document.json` (required/optional keys with JSON types, an example); test `the_device_document_meets_the_shared_vector`. The engine half (its `ping.rs` running the same vector through `members/PLUGIN.PING/vectors/`) is handed off to DISCOVERY.Engine. Verified: `cargo test -p apkaudio-ping` (20 pass).
+- **MQTT client from the runner** — `run_ping_agent` takes `apk_plugin_runner::session::Session::new("ping", "sweep")…spawn_drained()` (unique client id per node and process, creds, paced backoff); the local `say`, `state_of`, `restate_state` are gone for `unkept::{say, restate, publications_of}`; `nothing_this_agent_publishes_is_kept` now asserts no `.publish(` in the crate at all. Verified by the same test run.
+- **`parse_mac`/`format_mac` deleted** — `arp.rs` reads sysfs and ARP replies through `apkaudio_maclookup::Mac` (`parse_any`, `from_slice`, `to_string`), same upper-case form on the bus; test `macs_parse_and_print_through_the_shared_mac`.
+- **CI pinned** — `.github/workflows/ci.yml` uses `plugin-ci.yml@sdk-v0.5`. (The MAC_LOOKUP tag pin stays open: needs owner.)
+- **`Device/{ip}` is a location view** — already keyed by the device id since RP-12 (`device_topic`, MAC wherever ARP gave one; `ip` is a field); now stated on `device_document()` and in PRINCIPLES, and the document carries `schema_version` (1).
+- **Compose volumes** — the copied `apk-audio-logs`/`mac-lookup-cache` block is replaced by `include:` of `../../../DISCOVERY.Engine/Docker/plugin-volumes.yml`; `docker compose config` is byte-identical before and after.
+- **Compose `extends:` of plugin-base.yml** — Kept by design: the house plugin pattern (one base service for image, caps, broker env and healthcheck), recorded in PRINCIPLES.
+- **Duplicated ARP parser in DATA.PI** — not this repo; handoff filed to DATA.PI to read PING's bus documents (or share the parse) instead of re-parsing `/proc/net/arp` in Python.
