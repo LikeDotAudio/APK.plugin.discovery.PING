@@ -1,25 +1,56 @@
 {
-  "$comment": "PLUGIN.PING's Device/{id} document — APK.audio/System/Protocols/ping/Device/{id}, unretained JSON, said on change and restated. {id} is the device id (the MAC wherever ARP gave one, the address only for a routed host), sanitised to one level. Read by PLUGIN.PING's own test (the_device_document_meets_the_shared_vector) and by DISCOVERY.Engine ENGINE/src/ping.rs (sweep candidates). Types are JSON types. Bump schema_version when a key is renamed, removed or changes meaning.",
-  "schema_version": 1,
+  "$comment": "PLUGIN.PING's Device/{id} document — APK.audio/System/Protocols/ping/Device/{id}, unretained JSON, said on change and restated. {id} is the device id (the MAC wherever ARP gave one, the address only for a routed host), sanitised to one level. Read by PLUGIN.PING's own test (the_device_document_meets_the_shared_vector) and by DISCOVERY.Engine ENGINE/src/ping.rs (sweep candidates). Types are JSON types. Bump schema_version when a key is renamed, removed or changes meaning. v2 (2026-10-30): status is the contract state token word `online` (was `reachable`).",
+  "schema_version": 2,
   "required": {
-    "schema_version": ["number"],
-    "ip": ["string"],
-    "mac": ["string", "null"],
-    "status": ["string"],
-    "last_online": ["string"],
-    "online_since": ["number"],
-    "presence_topic": ["string", "null"]
+    "schema_version": [
+      "number"
+    ],
+    "ip": [
+      "string"
+    ],
+    "mac": [
+      "string",
+      "null"
+    ],
+    "status": [
+      "string"
+    ],
+    "last_online": [
+      "string"
+    ],
+    "online_since": [
+      "number"
+    ],
+    "presence_topic": [
+      "string",
+      "null"
+    ]
   },
   "optional": {
-    "vendor": ["string", "null"],
-    "hostname": ["string", "null"],
-    "interface": ["string"],
-    "subnet": ["string"],
-    "rtt_ms": ["number", "null"],
-    "answered": ["string"]
+    "vendor": [
+      "string",
+      "null"
+    ],
+    "hostname": [
+      "string",
+      "null"
+    ],
+    "interface": [
+      "string"
+    ],
+    "subnet": [
+      "string"
+    ],
+    "rtt_ms": [
+      "number",
+      "null"
+    ],
+    "answered": [
+      "string"
+    ]
   },
   "example": {
-    "schema_version": 1,
+    "schema_version": 2,
     "ip": "44.44.44.222",
     "mac": "00:30:D3:0A:1B:2C",
     "vendor": null,
@@ -28,7 +59,7 @@
     "subnet": "44.44.44.0/24",
     "rtt_ms": 0.41,
     "answered": "echo+arp",
-    "status": "reachable",
+    "status": "online",
     "last_online": "-1",
     "online_since": 1761000000,
     "presence_topic": "APK.audio/Discovery/ping/00_30_D3_0A_1B_2C"

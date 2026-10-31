@@ -486,7 +486,7 @@ fn settle(
 /// removed or changes meaning; adding a key does not bump it. The shape itself
 /// is pinned by `vectors/device_document.json`, which DISCOVERY.Engine's
 /// `ping.rs` (the one consumer, reading sweep candidates) runs as well.
-pub const DEVICE_DOCUMENT_SCHEMA: u32 = 1;
+pub const DEVICE_DOCUMENT_SCHEMA: u32 = 2;
 
 /// One answering host's bus document — pure, so the contract test builds the
 /// exact thing the agent says.
@@ -515,7 +515,7 @@ fn device_document(
         // `echo`, `arp` or both — `arp` alone is a box on the wire that
         // drops or ignores ping.
         "answered": heard.answered(),
-        "status": "reachable",
+        "status": "online",
         "last_online": presence::ONLINE_NOW,
         "online_since": online_since,
         "presence_topic": presence_topic,
@@ -694,6 +694,9 @@ mod tests {
             assert!(kinds.as_array().unwrap().iter().any(|k| k == kind_of(value)), "`{key}` is {}", kind_of(value));
         }
         assert_eq!(doc["ip"], "44.44.44.222");
+        // CC-02: the state word is the contract's token word, never a local one.
+        assert_eq!(doc["status"], "online");
+        assert_eq!(vector["example"]["status"], "online");
         assert_eq!(vector["example"]["ip"], "44.44.44.222");
         for key in vector["example"].as_object().unwrap().keys() {
             assert!(required.contains_key(key) || optional.contains_key(key), "example key `{key}` undeclared");
