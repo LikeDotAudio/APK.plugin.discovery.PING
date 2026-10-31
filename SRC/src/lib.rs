@@ -23,8 +23,13 @@
 //! # Topics
 //!
 //! ```text
-//! APK.audio/System/Protocols/ping/Device/{ip}   ← one JSON document per host
+//! APK.audio/System/Protocols/ping/Device/{id}   ← one JSON document per host
 //! ```
+//!
+//! `{id}` is the host's device id ([`Sighting::device_id`], sanitised to one
+//! topic level) — the MAC wherever the ARP table has one, the address only for
+//! a host behind a router — so the bus row and the presence document name the
+//! same box (RP-12). The address is in the document's `ip` field.
 //!
 //! NOT KEPT: QoS 0, retain clear, said when it changes and restated every
 //! [`Settings::restate`]. `rtt_ms` moves on every sweep, so it is carried but does not
@@ -42,7 +47,7 @@ use apkaudio_contracts::agent_state::AgentReport;
 use apkaudio_contracts::device_publish::Sighting;
 use apkaudio_contracts::device_record::DeviceRecordStatus;
 use apkaudio_contracts::presence;
-use apkaudio_contracts::topics::sanitize_segment;
+use apkaudio_contracts::topics::{self, sanitize_segment};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
@@ -173,6 +178,8 @@ struct Host {
     misses: u32,
     /// The presence id it was reported under, so it can be said gone.
     device_id: String,
+    /// Its bus row, `Device/{device_id}`, so the runner's leaves can be unlinked.
+    topic: String,
     document: String,
     /// The document without `rtt_ms` and `answered` — what decides whether
     /// there is news. Both move sweep to sweep on a flaky link.
@@ -184,8 +191,10 @@ fn say(mqtt_client: &rumqttc::Client, topic: impl Into<String>, payload: impl In
     let _ = mqtt_client.publish(topic.into(), rumqttc::QoS::AtMostOnce, false, payload.into());
 }
 
-fn device_topic(ip: Ipv4Addr) -> String {
-    format!("APK.audio/System/Protocols/ping/Device/{}", sanitize_segment(&ip.to_string()))
+/// One host's bus row, keyed by its device id — the contract's identity, never
+/// the bare address (RP-12) — and built by the contract (RP-07).
+fn device_topic(sighting: &Sighting) -> Result<String, topics::TopicError> {
+    topics::protocols("ping", &["Device", &sanitize_segment(&sighting.device_id())])
 }
 
 fn unix_now() -> u64 {
@@ -244,6 +253,10 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut last_restate = Instant::now();
 
     loop {
+        // RP-09: one tick per pass arms the runner's stall watchdog for this
+        // agent; `ask` ticks once per round as well, because a full sweep of
+        // max_targets can outlast the stall window on its own.
+        apk_plugin_runner::tick();
         if last_sweep.is_none_or(|t| t.elapsed() >= settings.sweep_interval) {
             last_sweep = Some(Instant::now());
             let arp = sweep::read_arp();
@@ -265,8 +278,8 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
         }
         if last_restate.elapsed() >= settings.restate {
             last_restate = Instant::now();
-            for (ip, host) in &hosts {
-                say(&mqtt_client, device_topic(*ip), host.document.clone());
+            for host in hosts.values() {
+                say(&mqtt_client, host.topic.clone(), host.document.clone());
             }
             restate_state(&mqtt_client, &state);
         }
@@ -293,6 +306,7 @@ fn ask(
     let asked: std::collections::HashSet<Ipv4Addr> = targets.iter().map(|t| t.ip).collect();
 
     for round in 0..settings.rounds {
+        apk_plugin_runner::tick();
         let pending = pending_for_round(targets, &heard, known, round);
         if pending.is_empty() {
             break;
@@ -402,10 +416,26 @@ fn settle(
         }
 
         let sighting = sighting_for(target.ip, mac.as_deref(), vendor.as_deref(), hostname.as_deref());
+        let topic = match device_topic(&sighting) {
+            Ok(topic) => topic,
+            Err(e) => {
+                eprintln!("   ⚠️  [PING] {} has no bus row: {e}", target.ip);
+                continue;
+            }
+        };
         if let Some(old) = previous.filter(|h| h.device_id != sighting.device_id()) {
-            apk_plugin_runner::presence::gone(&old.device_id);
+            if old.mac.is_none() {
+                // The same box, now known by its MAC: its presence moves.
+                apk_plugin_runner::presence::retire(&old.device_id, &sighting);
+            } else {
+                // A different MAC at this address is a different box.
+                apk_plugin_runner::presence::gone(&old.device_id);
+            }
+            apk_plugin_runner::presence::unlink(&old.topic);
         }
-        apk_plugin_runner::presence::seen(&sighting, None);
+        // The row is linked: the runner keeps `{topic}/presence_topic` and the
+        // identity beside it, so the row and `Discovery/ping/{id}` join.
+        apk_plugin_runner::presence::seen(&sighting, Some(&topic));
 
         let mut body = serde_json::json!({
             "ip": target.ip.to_string(),
@@ -429,8 +459,8 @@ fn settle(
             map.remove("answered");
         }
         let stable = body.to_string();
-        if previous.map(|h| &h.stable) != Some(&stable) {
-            say(mqtt_client, device_topic(target.ip), document.clone());
+        if previous.map(|h| (&h.stable, &h.topic)) != Some((&stable, &topic)) {
+            say(mqtt_client, topic.clone(), document.clone());
         }
         hosts.insert(
             target.ip,
@@ -442,6 +472,7 @@ fn settle(
                 rtt_ms: heard.rtt_ms,
                 misses: 0,
                 device_id: sighting.device_id(),
+                topic,
                 document,
                 stable,
             },
@@ -466,6 +497,7 @@ fn settle(
                 host.interface, host.subnet, host.rtt_ms
             );
             apk_plugin_runner::presence::gone(&host.device_id);
+            apk_plugin_runner::presence::unlink(&host.topic);
             names.forget(ip);
         }
     }
@@ -626,9 +658,24 @@ mod tests {
         assert!(source.contains(&format!("QoS::At{}Once, false", "Most")));
     }
 
+    /// RP-12 / RP-07: the row is keyed by the device id, built by the contract,
+    /// so a box DHCP moves keeps its row and a host behind a router (no MAC)
+    /// falls back to its address the contract's way.
     #[test]
-    fn a_host_is_one_topic() {
-        assert_eq!(device_topic(Ipv4Addr::new(44, 44, 44, 222)), "APK.audio/System/Protocols/ping/Device/44_44_44_222");
+    fn a_host_is_one_topic_keyed_by_its_identity() {
+        let a = sighting_for(Ipv4Addr::new(44, 44, 44, 152), Some("00:0A:92:01:56:A3"), None, None);
+        let b = sighting_for(Ipv4Addr::new(44, 44, 44, 155), Some("00:0A:92:01:56:A3"), None, None);
+        let topic = device_topic(&a).unwrap();
+        assert_eq!(topic, device_topic(&b).unwrap(), "same MAC, same row");
+        assert_eq!(
+            topic,
+            topics::protocols("ping", &["Device", &sanitize_segment(&a.device_id())]).unwrap()
+        );
+        assert!(!topic.contains("44_44_44_152"), "the row is not keyed by the address: {topic}");
+        let routed = device_topic(&sighting_for(Ipv4Addr::new(10, 1, 2, 3), None, None, None)).unwrap();
+        let root = topics::protocols("ping", &["Device"]).unwrap();
+        assert!(routed.starts_with(&format!("{root}/")), "{routed}");
+        assert!(routed.contains("10_1_2_3"), "{routed}");
     }
 
     /// Identity is the MAC when there is one — the address only stands in for

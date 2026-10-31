@@ -35,8 +35,10 @@ mosquitto_sub -t 'APK.audio/System/Protocols/ping/#' -v
 4. Re-read the ARP table for MACs; `settle` builds one document per answering host
    (`ip, mac, vendor, hostname, interface, subnet, rtt_ms, answered, status, last_online,
    online_since, presence_topic`), `say`s the changed ones to
-   `APK.audio/System/Protocols/ping/Device/{ip}`, reports presence (keyed on MAC), and drops a host
-   after two silent sweeps.
+   `APK.audio/System/Protocols/ping/Device/{id}` (`device_topic`: the sighting's device id, built by
+   `topics::protocols`), reports presence (keyed on MAC) with the row linked
+   (`presence::seen(&sighting, Some(&topic))`), and drops a host after two silent sweeps (`gone` +
+   `unlink`). The loop ticks the runner once per pass and `ask` once per round.
 5. Every 30 s every held document and the agent state are said again.
 
 ## Readers

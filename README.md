@@ -60,7 +60,7 @@ a sweep.
 ## Topics
 
 ```
-APK.audio/System/Protocols/ping/Device/{ip}   ← one JSON document per host
+APK.audio/System/Protocols/ping/Device/{id}   ← one JSON document per host
 { ip, mac, vendor, hostname, interface, subnet, rtt_ms, answered,
   status, last_online, online_since, presence_topic }
 ```
@@ -74,7 +74,13 @@ window.
 
 Presence is `Discovery/ping/{id}`, keyed on the **MAC** wherever ARP gave one:
 the address is where a host is, not who it is, and DHCP moves it. Only a host
-behind a router, with no MAC to read, is keyed by its address.
+behind a router, with no MAC to read, is keyed by its address. The bus row
+uses the same identity: `{id}` above is the sighting's device id as one topic
+level, so the row and its presence document name the same box, and the
+runner links them (`{row}/presence_topic`, retained, unlinked when the host is
+dropped). The address is the document's `ip` field. The sweep loop and each
+sweep round call `apk_plugin_runner::tick()`, which arms the runner's stall
+watchdog.
 
 ## Where it shows up
 
