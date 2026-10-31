@@ -15,7 +15,7 @@ docker build -f PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile --target plugi
 
 By hand: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-ping` (20 tests, 2026-10-31, including
 `nothing_this_agent_publishes_is_kept` and `the_device_document_meets_the_shared_vector`). CI:
-`.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.7` on push and PR.
+`.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.9` on push and PR.
 The runner answers `outgoing/selftest_run` for module `ping`. Outside the image the binary has no
 `cap_net_raw` and reports `unavailable`.
 
@@ -28,7 +28,7 @@ Documents land on the broker; no live URL of its own.
 
 ## Not automated
 
-* Plugin CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner. A standalone build at `sdk-v0.7` / `maclookup-v0.2.0` is green locally (last bullet); in the monorepo the engine `[patch]` resolves both to the checkout.
+* Plugin CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.3.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner. A standalone build at `sdk-v0.9` / `maclookup-v0.3.0` is green locally (last bullet); in the monorepo the engine `[patch]` resolves both to the checkout.
 * No registry: the image is built on each node.
 
 ## Delivered from the 2026-10-30 audit
@@ -46,3 +46,4 @@ PLUGIN.PING is one agent in the shared plugin image (`apk-plugins:local`, DISCOV
 - **CC-02 state word** — the `Device/{id}` document said `status: "reachable"`, a word outside the contract state token; it now says `online` (`SRC/src/lib.rs` `device_document`, `SRC/vectors/device_document.json`, `schema_version` 2). DISCOVERY.Engine `ping.rs` and WEB.OsApi read no `status` from it. Verified: `python3 .apk.scripts/check_state_words.py` no longer names PLUGIN.PING; `cargo test -p apkaudio-ping` 20 pass (the vector test pins `online`).
 - **LIB.MAC_LOOKUP pinned by tag** — `apkaudio-maclookup` moved from `rev = "7ba39dd…"` to `tag = "maclookup-v0.2.0"` (published 2026-10-31), so a standalone build gets the shared multi-writer cache and the typed `Mac`; the workspace keeps resolving it through the engine `[patch]`. Verified: workspace `cargo test -p` and a standalone clean copy (no local `[patch]`, tags fetched from GitHub) both pass.
 - **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit). Verified 2026-10-31: `git archive HEAD` alone, `cargo test --all-targets` against GitHub — 20 pass; plugin-ci's compose step reproduced (`plugin-base.yml` + `plugin-volumes.yml` from `sdk-v0.7`, `docker compose config -q`) passes. On GitHub the CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner.
+- **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; LIB.MAC_LOOKUP at `maclookup-v0.3.0` (each released on `sdk-v0.9`). Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 20 pass; one `apkaudio-contracts` in the lock.
