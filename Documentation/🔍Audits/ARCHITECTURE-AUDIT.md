@@ -10,7 +10,7 @@ Active liveness discovery: an ICMP echo + ARP who-has sweep of every local subne
 | Talks to | How (topic / endpoint / file / import) | Relationship |
 |---|---|---|
 | Broker | publishes `APK.audio/System/Protocols/ping/Device/{id}` (QoS 0, not retained; `{id}` = the device id, the MAC wherever ARP gave one; shape pinned by `SRC/vectors/device_document.json`) and presence `APK.audio/Discovery/ping/{deviceId}` | Published Language |
-| APK.plugin.SDK (`apk-plugin-runner`, `apkaudio-contracts`, tag `sdk-v0.5`) | `main!` entry, `session::Session` (the one MQTT client), `unkept::{say,restate,publications_of}`, presence, device_publish `Sighting`, topic sanitising | Conformist |
+| APK.plugin.SDK (`apk-plugin-runner`, `apkaudio-contracts`, tag `sdk-v0.7`) | `main!` entry, `session::Session` (the one MQTT client), `unkept::{say,restate,publications_of}`, presence, device_publish `Sighting`, topic sanitising | Conformist |
 | LIB.MAC_LOOKUP | git dep `tag = maclookup-v0.2.0` — vendor names and the typed `Mac` | Customer–Supplier |
 | DISCOVERY.Engine | `extends: ../../../DISCOVERY.Engine/Docker/plugin-base.yml` (image, caps, volumes, healthcheck); the engine takes sweep candidates from PING | Customer–Supplier (shared base) |
 | Volumes `apk-audio-logs`, `apk-audio-mac-lookup-cache` | `include:` of the engine's `Docker/plugin-volumes.yml` (declared once) | Shared mutable state (one declaration) |
@@ -23,7 +23,7 @@ Active liveness discovery: an ICMP echo + ARP who-has sweep of every local subne
 | Boundary Integrity | 3 | The MQTT client is the runner's `Session`; every statement goes through `unkept::say`/`restate`; the `Device/{id}` row is keyed by device id with `ip` a field. |
 | Duplication Control | 3 | MACs through LIB.MAC_LOOKUP's `Mac`; agent state through `unkept::publications_of`. The Python ARP parser in DATA.PI is that repo's (handoff filed). |
 | Testing & Contracts | 3 | 20 unit tests incl. `the_device_document_meets_the_shared_vector` against `SRC/vectors/device_document.json`, the vector DISCOVERY.Engine is asked to run too. |
-| Change management | 2 | CI pinned to `plugin-ci.yml@sdk-v0.5`; the document carries `schema_version`. LIB.MAC_LOOKUP pinned by tag `maclookup-v0.2.0`. |
+| Change management | 2 | CI pinned to `plugin-ci.yml@sdk-v0.7`; the document carries `schema_version`. LIB.MAC_LOOKUP pinned by tag `maclookup-v0.2.0`. |
 
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
 

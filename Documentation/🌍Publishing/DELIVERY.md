@@ -13,9 +13,9 @@ docker build -f PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile --target plugi
 
 ## Tested
 
-By hand: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-ping` (20 tests, including
+By hand: `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-ping` (20 tests, 2026-10-31, including
 `nothing_this_agent_publishes_is_kept` and `the_device_document_meets_the_shared_vector`). CI:
-`.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.5` on push and PR.
+`.github/workflows/ci.yml` runs the SDK's `plugin-ci.yml@sdk-v0.7` on push and PR.
 The runner answers `outgoing/selftest_run` for module `ping`. Outside the image the binary has no
 `cap_net_raw` and reports `unavailable`.
 
@@ -28,7 +28,7 @@ Documents land on the broker; no live URL of its own.
 
 ## Not automated
 
-* Standalone CI and builds need the next SDK tag (runner `session`/`unkept`, `plugin-volumes.yml`) and the `maclookup-v0.2.0` tag (`Mac`); in the monorepo the engine `[patch]` resolves both. Publishing tags is the owner's.
+* Plugin CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner. A standalone build at `sdk-v0.7` / `maclookup-v0.2.0` is green locally (last bullet); in the monorepo the engine `[patch]` resolves both to the checkout.
 * No registry: the image is built on each node.
 
 ## Delivered from the 2026-10-30 audit
@@ -38,11 +38,11 @@ PLUGIN.PING is one agent in the shared plugin image (`apk-plugins:local`, DISCOV
 - **`Device/{id}` contract test shared with DISCOVERY.Engine** — the document is built by one pure `device_document()` (`SRC/src/lib.rs`) and pinned by `SRC/vectors/device_document.json` (required/optional keys with JSON types, an example); test `the_device_document_meets_the_shared_vector`. The engine half (its `ping.rs` running the same vector through `members/PLUGIN.PING/vectors/`) is handed off to DISCOVERY.Engine. Verified: `cargo test -p apkaudio-ping` (20 pass).
 - **MQTT client from the runner** — `run_ping_agent` takes `apk_plugin_runner::session::Session::new("ping", "sweep")…spawn_drained()` (unique client id per node and process, creds, paced backoff); the local `say`, `state_of`, `restate_state` are gone for `unkept::{say, restate, publications_of}`; `nothing_this_agent_publishes_is_kept` now asserts no `.publish(` in the crate at all. Verified by the same test run.
 - **`parse_mac`/`format_mac` deleted** — `arp.rs` reads sysfs and ARP replies through `apkaudio_maclookup::Mac` (`parse_any`, `from_slice`, `to_string`), same upper-case form on the bus; test `macs_parse_and_print_through_the_shared_mac`.
-- **CI pinned** — `.github/workflows/ci.yml` uses `plugin-ci.yml@sdk-v0.5`. (The MAC_LOOKUP tag pin stays open: needs owner.)
+- **CI pinned** — `.github/workflows/ci.yml` used `plugin-ci.yml@sdk-v0.5` (since re-pinned to `sdk-v0.7`); the MAC_LOOKUP tag pin, open then, is done (`maclookup-v0.2.0`, below).
 - **`Device/{ip}` is a location view** — already keyed by the device id since RP-12 (`device_topic`, MAC wherever ARP gave one; `ip` is a field); now stated on `device_document()` and in PRINCIPLES, and the document carries `schema_version` (2; v2 made `status` the contract word `online`, was `reachable` — CC-02).
 - **Compose volumes** — the copied `apk-audio-logs`/`mac-lookup-cache` block is replaced by `include:` of `../../../DISCOVERY.Engine/Docker/plugin-volumes.yml`; `docker compose config` is byte-identical before and after.
 - **Compose `extends:` of plugin-base.yml** — Kept by design: the house plugin pattern (one base service for image, caps, broker env and healthcheck), recorded in PRINCIPLES.
 - **Duplicated ARP parser in DATA.PI** — not this repo; handoff filed to DATA.PI to read PING's bus documents (or share the parse) instead of re-parsing `/proc/net/arp` in Python.
 - **CC-02 state word** — the `Device/{id}` document said `status: "reachable"`, a word outside the contract state token; it now says `online` (`SRC/src/lib.rs` `device_document`, `SRC/vectors/device_document.json`, `schema_version` 2). DISCOVERY.Engine `ping.rs` and WEB.OsApi read no `status` from it. Verified: `python3 .apk.scripts/check_state_words.py` no longer names PLUGIN.PING; `cargo test -p apkaudio-ping` 20 pass (the vector test pins `online`).
 - **LIB.MAC_LOOKUP pinned by tag** — `apkaudio-maclookup` moved from `rev = "7ba39dd…"` to `tag = "maclookup-v0.2.0"` (published 2026-10-31), so a standalone build gets the shared multi-writer cache and the typed `Mac`; the workspace keeps resolving it through the engine `[patch]`. Verified: workspace `cargo test -p` and a standalone clean copy (no local `[patch]`, tags fetched from GitHub) both pass.
-- **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit).
+- **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit). Verified 2026-10-31: `git archive HEAD` alone, `cargo test --all-targets` against GitHub — 20 pass; plugin-ci's compose step reproduced (`plugin-base.yml` + `plugin-volumes.yml` from `sdk-v0.7`, `docker compose config -q`) passes. On GitHub the CI is red on GitHub until the repository secret `APK_DEPS_TOKEN` is set (the crate links the private LIB.MAC_LOOKUP (`maclookup-v0.2.0`); the 2026-10-31 run fails `cargo test` at `could not read Username`) — needs owner.
