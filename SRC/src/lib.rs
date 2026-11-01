@@ -213,6 +213,9 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
         Err(e) => {
             let why = format!("cannot open an ICMP socket ({e}) — needs CAP_NET_RAW");
             eprintln!("🛑 [PING] {why}");
+            // No socket, no sweep: a fault this agent cannot serve past. It
+            // stays up saying so (never returns), and the loopback says `failed`.
+            apk_plugin_runner::loopback::fatal(why.clone());
             let state = publications_of("PING", AgentReport::unavailable("ping", &why));
             // Unkept, so the reason is restated for as long as it holds.
             loop {
@@ -354,6 +357,9 @@ fn listen(
                 // The reply must come from the address asked: a router's
                 // answer for a host behind it is not that host.
                 if let Some((ip, at)) = sent.get(&seq).filter(|(ip, _)| *ip == from) {
+                    // TRAFFIC, counted for the loopback telemetry (ROAD-3478):
+                    // an echo reply from the address that was asked.
+                    apk_plugin_runner::loopback::packet_received();
                     let h = heard.entry(*ip).or_default();
                     h.rtt_ms.get_or_insert(at.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -363,6 +369,8 @@ fn listen(
                     // Only answers to OUR question: the wire is full of other
                     // hosts' ARP traffic.
                     if asked.contains(&ip) {
+                        // TRAFFIC (ROAD-3478): an ARP reply to OUR question.
+                        apk_plugin_runner::loopback::packet_received();
                         heard.entry(ip).or_default().arp_mac.get_or_insert(mac);
                     }
                 }
@@ -629,6 +637,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists the keys of config.ini's [ping] it reads (ROAD-3478).
+    /// ONE KEY IS UNREAD, honestly: `enabled` — neither this crate nor the
+    /// runner reads it; the sweep runs regardless.
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "ping");
+        assert_eq!(manifest.telemetry_port, 8209);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["ping"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(manifest.unread_config_keys(keys), Some(1), "[ping] keys nothing reads: only `enabled`");
+    }
 
     /// Retries are for hosts that were alive last sweep; an address nobody ever
     /// answered from is asked once a sweep, and an echo already heard never again.

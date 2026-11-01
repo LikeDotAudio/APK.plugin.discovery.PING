@@ -1,0 +1,28 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-ping by `manifest = "agent.toml"` in
+# src/bin/apk-ping.rs (apkaudio_contracts::embedded_manifest!, ROAD-3472 /
+# ROAD-3478). Not read at run time: the image carries the binary, not this file.
+
+[agent]
+name = "ping"
+kind = "protocol"
+title = "ICMP echo + ARP sweep"
+status = "discovery-only"
+summary = "Sends one ICMP echo (and, on a local subnet, one ARP who-has) to every address on the subnets this host sits on, and says each answering host as a Device document keyed by its MAC. No port is opened, no service asked."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8209 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it). `running`
+# until the first answer, `serving` after. A packet is an ANSWER, never an
+# ask: an ICMP echo reply from the address that was asked, or an ARP reply to
+# our own who-has (lib.rs::listen). APK_TELEMETRY_PORT moves it; 0 turns it off.
+port = 8209
+
+[config]
+# The keys of config.ini's [ping] that code reads: the eight sweep tunables by
+# Settings::from_ini (src/lib.rs); raise by apk-plugin-runner (module_raise);
+# presence_* by presence::settings_from_config. `enabled` is read by nothing
+# and is left out on purpose, so `unread_config_keys` says 1.
+reads = ["raise", "sweep_interval_s", "send_gap_ms", "reply_window_ms", "rounds", "restate_s", "misses_to_gone", "max_targets", "widest_prefix", "presence_protocols", "presence_inactive_after_s"]
