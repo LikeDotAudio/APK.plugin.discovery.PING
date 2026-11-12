@@ -143,7 +143,7 @@ impl Settings {
         let compiled = || Self::from_ini(CONFIG_INI).expect("compiled-in config.ini declares every [ping] tunable");
         match std::env::var("APK_PLUGIN_CONFIG").ok().map(|p| (std::fs::read_to_string(&p), p)) {
             Some((Ok(text), path)) => Self::from_ini(&text).unwrap_or_else(|why| {
-                eprintln!("⚠️  [PING] {path}: {why} — using the compiled-in sweep settings");
+                apk_plugin_runner::elog!(warn, "⚠️  [PING] {path}: {why} — using the compiled-in sweep settings");
                 compiled()
             }),
             _ => compiled(),
@@ -212,7 +212,7 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
         Ok(s) => s,
         Err(e) => {
             let why = format!("cannot open an ICMP socket ({e}) — needs CAP_NET_RAW");
-            eprintln!("🛑 [PING] {why}");
+            apk_plugin_runner::elog!(error, "🛑 [PING] {why}");
             // No socket, no sweep: a fault this agent cannot serve past. It
             // stays up saying so (never returns), and the loopback says `failed`.
             apk_plugin_runner::loopback::fatal(why.clone());
@@ -229,7 +229,7 @@ pub fn run_ping_agent(mqtt_host: &str, mqtt_port: u16) {
     let arp_socket = match arp::ArpSocket::open() {
         Ok(s) => Some(s),
         Err(e) => {
-            eprintln!("⚠️  [PING] no ARP socket ({e}) — echo only");
+            apk_plugin_runner::elog!(warn, "⚠️  [PING] no ARP socket ({e}) — echo only");
             None
         }
     };
@@ -413,7 +413,7 @@ fn settle(
         let topic = match device_topic(&sighting) {
             Ok(topic) => topic,
             Err(e) => {
-                eprintln!("   ⚠️  [PING] {} has no bus row: {e}", target.ip);
+                apk_plugin_runner::elog!(warn, "   ⚠️  [PING] {} has no bus row: {e}", target.ip);
                 continue;
             }
         };
