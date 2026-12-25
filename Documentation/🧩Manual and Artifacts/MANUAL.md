@@ -6,7 +6,7 @@ This manual is in ASD-STE100 Simplified Technical English.
 
 ## Purpose
 
-This plugin finds the hosts that are connected to the network segments of the node. It sends one ICMP echo and one ARP request to each address. It opens no port and asks no service for data.
+This plugin finds the hosts on the network segments of the node. It sends one ICMP echo and one ARP request to each address. It opens no port and asks no service for data.
 
 ## Before you start
 
