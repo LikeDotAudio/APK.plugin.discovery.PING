@@ -61,4 +61,68 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8209`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
 | Presence, retained | `APK.audio/Discovery/…/{deviceId}`: the status of each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:3` |
 
+## Sighting (presence record input)
+
+| Field | Value | Kept by |
+|---|---|---|
+| source, key | `ping`, the MAC, else the address | `SRC/src/lib.rs:537` |
+| class | `Network Host` | `SRC/src/lib.rs:538` |
+| made_by | vendor, hostname (`-` if unknown) | `SRC/src/lib.rs:539` |
+| status, notes | `Discovered`, `answers ICMP echo at <ip>` | `SRC/src/lib.rs:540` |
+
+A host that gets a MAC after it was keyed by address is retired under the old device id (`SRC/src/lib.rs:420`).
+
+## Device document values
+
+| Item | Contract | Kept by |
+|---|---|---|
+| `{id}` in the topic | the device id made safe for one topic level | `SRC/src/lib.rs:193` |
+| `answered` | `echo`, `arp` or `echo+arp` | `SRC/src/lib.rs:164` |
+| `rtt_ms` | milliseconds, two decimals, or `null` | `SRC/src/lib.rs:522` |
+| `presence_topic` | the presence record topic, or `null` | `SRC/src/lib.rs:529` |
+| Vector types | required and optional keys with JSON types | `SRC/vectors/device_document.json` |
+
+## Host interfaces read
+
+| Source | Use | Kept by |
+|---|---|---|
+| `/proc/net/arp` | entries with flag `0x2` and a non-zero MAC | `SRC/src/sweep.rs:94` |
+| `/sys/class/net/{name}/ifindex`, `address` | ARP link | `SRC/src/arp.rs:35` |
+| reverse DNS (`getnameinfo`, `NI_NAMEREQD`) | `hostname` | `SRC/src/lib.rs:588` |
+| IPv4 interface list | sweep plan. Interfaces named `lo`, `docker*`, `br-*`, `veth*`, `virbr*`, `cni*`, `flannel*`, `vxlan*`, `kube*` are skipped. A mask wider than `widest_prefix` is swept as `/24`; `/31` and `/32` are not swept | `SRC/src/sweep.rs:35`, `:44` |
+| Capability `NET_RAW` | raw ICMP and `AF_PACKET` sockets; without it the agent says `unavailable` | `Docker/docker-compose.yml:50`, `SRC/src/lib.rs:214` |
+
+Round 1 asks every target; later rounds ask only hosts already known (`SRC/src/lib.rs:323`).
+
+## Container and build
+
+| Item | Contract | Kept by |
+|---|---|---|
+| Compose | project `apk-audio`, service `ping`, container `Plugin-PING`, profile `discovery`, extends `plugin-host` | `Docker/docker-compose.yml` |
+| Labels | `audio.apk.raise`, `audio.apk.serves`, `audio.apk.purpose` (with `.what`, `.why`) | `Docker/docker-compose.yml` |
+| From `plugin-host` | host network, all capabilities dropped, read-only root, `/tmp` tmpfs, volumes `apk-audio-logs` on `/logs` and `apk-audio-mac-lookup-cache` on `/var/lib/apkaudio/mac`, healthcheck `apk-plugin-health` | `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| Environment from `plugin-host` | `MQTT_HOST` (from `APK_BAREMETAL_MQTT_HOST`, default `127.0.0.1`), `MQTT_PORT` (from `APK_BAREMETAL_MQTT_PORT`, default `1883`), `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD`, `APK_NODE`, `APK_IMAGE_REV` | `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| CI | reusable workflow `APK.plugin.SDK/.github/workflows/plugin-ci.yml@sdk-v2.5` | `.github/workflows/ci.yml` |
+
+## Self-test checks
+
+Names in the report, kept by `SRC/src/self_test.rs`: `landing_spots_build`, `config_section_still_names_this_module`, `an_echo_request_checksums`. The exported entry is `self_test_json(depth_word)`.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|
+| `APK.audio/System/Log/ping/{level}` | no | contract `LogLine` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/ping/{key}` | yes, cleared when the fault ends | contract `ProblemRecord` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
+
+## Audit coverage
+
+Line-by-line contract audit. Blank lines, punctuation-only lines, comment lines, Rust `use` lines and `#[cfg(test)]` modules were filtered out before reading; their contents are not audited.
+
+Read: `Docker/docker-compose.yml`, `.github/workflows/ci.yml`, `SRC/Cargo.toml`, `SRC/agent.toml`, `SRC/config.ini`, `SRC/src/arp.rs`, `bin/apk-ping.rs`, `icmp.rs`, `lib.rs`, `self_test.rs`, `sweep.rs`, `SRC/vectors/device_document.json`.
+
+Not read: `README.md` and other `Documentation/` pages, lock files, pictures, `.gitignore`.
+
+The runner line references under `DISCOVERY.Engine/SRC/RUNNER/` belong to another repository. Only those lines and their neighbours were checked, not that whole source.
+
 *Part of APK.audio. MIT Licence.*
