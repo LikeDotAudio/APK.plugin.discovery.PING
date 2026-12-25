@@ -18,7 +18,6 @@ rules live in the root: [Doctrine](../../../../../../Documentation/%F0%9F%8F%9BP
 | **A missing capability is a stated state, not a crash.** Without `CAP_NET_RAW` the agent restates `unavailable` with the reason every 30 s and never returns into a restart loop. | the `IcmpSocket::open` arm, `lib.rs:216-228`. |
 | **Tunables live in `config.ini`.** Every sweep tunable (`sweep_interval_s`, `send_gap_ms`, `reply_window_ms`, `rounds`, `restate_s`, `misses_to_gone`, `max_targets`, `widest_prefix`) is a `[ping]` key; a bad override is named and the compiled-in value used. | [`SRC/config.ini`](../../SRC/config.ini); `Settings::from_ini`, `lib.rs:96`; tests `the_compiled_in_config_declares_every_tunable_at_its_documented_value`, `a_missing_or_wrong_tunable_is_named_not_guessed`. |
 | **Least privilege, named.** `NET_RAW` only, for the raw ICMP socket and the AF_PACKET ARP who-has. | `cap_add: [NET_RAW]` in [`Docker/docker-compose.yml`](../../Docker/docker-compose.yml); `setcap cap_net_raw+eip /usr/local/bin/apk-ping` in `DISCOVERY.Engine/Docker/Dockerfile`. |
-
 | **One base service, one volume declaration.** The compose `extends:` of `DISCOVERY.Engine/Docker/plugin-base.yml` is deliberate — the house plugin pattern: image, capability floor, broker env and healthcheck are said once for every plugin. The shared volumes come from the engine's `plugin-volumes.yml` by `include:`, never copied. | [`Docker/docker-compose.yml`](../../Docker/docker-compose.yml). |
 
 ## Where the code bends a rule
